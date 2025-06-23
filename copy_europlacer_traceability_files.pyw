@@ -5,13 +5,14 @@ from tkinter.filedialog import askdirectory
 from tkinter import messagebox
 from tkinter.ttk import Combobox, Progressbar
 
-version = '20250618_0'
-search_folder_path = '\\\\Epi-serv-219\\europlacer\\ep\\TRACE XML'
+version = '20250623_0'
+search_folder_path = ''
 wo_to_search = '1234567'
 result_xml_paths = []
 config_file_name = 'copy_traceability_xml_files.config'
 search_folder_config_var = 'search_folder'
 search_folder_regex = r'^\s*search_folder\s*='
+cancel_search = False
 
 
 class Datetime_Selector():
@@ -35,11 +36,12 @@ class Datetime_Selector():
             self.window.title("Select date range")
             self.window.focus()
             self.window.protocol("WM_DELETE_WINDOW", self.on_close)
+            self.window.bind('<Escape>', lambda x:self.on_close())
 
             # Initialise widget values and options
-            hours_values = [f'{x : 03d}' for x in range(24)]
-            minutes_values = [f'{x : 03d}' for x in range(60)]
-            cbox_width = 3
+            hours_values = [f'{x:02d}' for x in range(24)]
+            minutes_values = [f'{x:02d}' for x in range(60)]
+            cbox_width = 2
 
             # Declare widgets
             self.calendar_start = tkcalendar.Calendar(self.window, year=self.start_datetime.year, month=self.start_datetime.month, day=self.start_datetime.day)
@@ -94,8 +96,6 @@ class Datetime_Selector():
 
     def selected_start_datetime(self) -> datetime:
         ''' Returns the start datetaime selected in the Datetime_Selector window. '''
-        # hour_int = int(self.stringVar_hours_start.get().strip())
-        # minute_int = int(self.stringVar_minutes_start.get().strip())
         return datetime.datetime.strptime(f'{int(self.stringVar_hours_start.get())}:{int(self.stringVar_minutes_start.get())} {self.calendar_start.get_date()}', self.datetime_format)
     
 
@@ -250,43 +250,56 @@ def folder_is_valid(folder_path:str) -> bool:
         messagebox.showerror('Error', f'Error reading from folder {search_folder_path}.\n{e}')
         print(e)
         return False
+    
+
+def format_time(seconds_in:float) -> str:
+    ''' Formats seconds into a string showing minutes and seconds, rounded to two decimal places. Returns result. '''
+    rounded_secs = round(seconds_in, 2)
+    h_m_s =  time.strftime("%H:%M:%S", time.gmtime(rounded_secs))
+    try:
+        sec_frac = '.' + f'{rounded_secs}'.split('.')[1]
+    except:
+        sec_frac = ''
+    return f'{h_m_s}{sec_frac}'
 
 
-def get_xml_filepaths_in_date_range(folder_path:str, start_date, end_date):
-    ''' Returns a list of absolute filepaths of XML files in folder_path within the specified date range. '''
+def get_xml_filepaths_in_date_range(folder_path:str, start_date, end_date) -> list[str]:
+    ''' Returns a list of absolute filepaths of XML files in folder_path within the specified date range. Returns an empty list if search is cancelled.  '''
     start_time = time.time()
     xml_filepaths = []
 
     for file_name in os.listdir(folder_path):
         root.update() # Allows progress bar and labels to update while files are being found
-        if file_name.endswith(".xml"):  # Check file extension
+        if cancel_search:
+            return []
+        if file_name.lower().endswith(".xml"):
             file_path = os.path.join(folder_path, file_name)
             modified_time = datetime.datetime.fromtimestamp(os.path.getmtime(file_path))
 
             if start_date <= modified_time <= end_date:
                 xml_filepaths.append(file_path)
 
-    print(f'Time taken to establish list of xml files in date range: {round(time.time() - start_time, 2)} seconds.')
+    print(f'Time taken to establish list of xml files in date range: {format_time(time.time() - start_time)}')
     return xml_filepaths
 
 
 def filter_xml_filepaths_by_works_order(search_string :str, xml_paths:list[str]) -> list[str]:
     ''' Returns a list of the absolute filepaths of all files in xml_paths that have a value between the <MANUFACTURERORDER> tags that matches search_string.
-    Assumes xml_paths contains a list of the absolute filepaths of XML files. '''
+    Returns an empty list if search is cancelled. Assumes xml_paths contains a list of the absolute filepaths of XML files. '''
     start_time = time.time()
     filtered_xml_filepaths = []
 
     # Visual feedback
     progress_bar_det['value'] = 0 # Reset determinate progress bar
-    progress_bar_det.grid()
-    btn_copy.config(state='disabled')
     files_searched = 0
     num_xml_files_in_folder = len(xml_paths)
-    result_label_text = get_progress_text(files_searched, num_xml_files_in_folder)
+    result_label_text = get_filter_progress_text(files_searched, num_xml_files_in_folder)
     label_result.config(text=result_label_text)
 
     # Filter
     for filepath in xml_paths:
+        if cancel_search:
+            return []
         try:
             with open(filepath, mode='r') as file:
                 file_text = file.read()
@@ -298,16 +311,14 @@ def filter_xml_filepaths_by_works_order(search_string :str, xml_paths:list[str])
 
         # Visual feedback
         files_searched += 1
-        result_label_text = get_progress_text(files_searched, num_xml_files_in_folder)
+        result_label_text = get_filter_progress_text(files_searched, num_xml_files_in_folder)
         label_result.config(text=result_label_text)
         update_determinate_progress_bar(num_xml_files_in_folder)
+        root.update()
 
     # Visual feedback
-    progress_bar_det.grid_remove()
-    if len(filtered_xml_filepaths) > 0:
-        btn_copy.config(state='normal')
     time_taken = time.time() - start_time
-    print(f'Time taken: {round(time_taken, 2)} seconds.')
+    print(f'Time taken to filter XML filepaths: {format_time(time_taken)}')
 
     return filtered_xml_filepaths
 
@@ -315,21 +326,28 @@ def filter_xml_filepaths_by_works_order(search_string :str, xml_paths:list[str])
 def update_determinate_progress_bar(num_steps:int):
     if progress_bar_det['value'] < 100:
         progress_bar_det['value'] += (100/num_steps)
-        root.update()
 
 
-def get_progress_text(current_num:int, total_num:int) -> str:
+def get_filter_progress_text(current_num:int, total_num:int) -> str:
     return f'Searching {current_num:,d}/{total_num:,d} XML files.'
 
 
 def search_and_filter():
     if folder_is_valid(search_folder_path) == True:
+        global cancel_search
+        cancel_search = False
 
-        # Get works order to search
+        # Get <MANUFACTURERORDER> value to search
         wo_to_search = searchbar.get().strip()
 
         # Visual feedback
         label_result.config(text='Getting list of XML files in date range...')
+        btn_copy.config(state='disabled')
+        widgets_disabled_during_search = [btn_change_search_folder, btn_change_date_range, searchbar, btn_search]
+        for widget in widgets_disabled_during_search:
+            widget.config(state='disabled')
+        btn_search.grid_remove()
+        btn_cancel.grid()
         progress_bar_indet.grid()
         progress_bar_indet.start()
 
@@ -339,16 +357,27 @@ def search_and_filter():
         # Visual feedback
         progress_bar_indet.stop()
         progress_bar_indet.grid_remove()
+        progress_bar_det.grid()
         print(f'Number of XML files within date range in current folder: {len(xmls_filepaths_within_date_range)}')
 
         global result_xml_paths
         result_xml_paths = filter_xml_filepaths_by_works_order(wo_to_search, xmls_filepaths_within_date_range)
+
+        # Visual feedback
+        progress_bar_det.grid_remove()
+        btn_cancel.grid_remove()
+        btn_search.grid()
         result_text = f'Found {len(result_xml_paths)} XMLs with WO "{wo_to_search}"'
         label_result.config(text=result_text)
         print(result_text)
+        if len(result_xml_paths) > 0:
+            btn_copy.config(state='normal')
+        for widget in widgets_disabled_during_search:
+            widget.config(state='normal')
 
 
 def copy_xml_files():
+    # TO-DO: WARN AND DON'T OVERWRITE EXISTING FILES
     num_xml_files = len(result_xml_paths)
     if num_xml_files == 0:
         return
@@ -371,38 +400,48 @@ def copy_xml_files():
     label_result.config(text = result_msg)
 
 
+
+def set_cancel_flag():
+    global cancel_search
+    cancel_search = True
+
+
+def invoke_button(event):
+    ''' Helper function to bind an event to a Tkinter widget's invoke method. '''
+    event.widget.invoke()
+
+
 # GUI
 root = tk.Tk()
 root.title('Copy Traceability Files')
-root.geometry('400x200')
+root.geometry('400x202')
 datetime_selector = Datetime_Selector(root)
 btn_change_search_folder = tk.Button(root, text='Change search folder', command=change_search_folder)
 label_search_folder = tk.Label(root, text='C:\\sample\\file\\path')
 btn_change_date_range = tk.Button(root, text='Change date range', command=datetime_selector.show)
-# ADD CANCEL BUTTON - DISABLE SEARCH BAR DURING
-# PROGRESS BAR FOR COPYING
-# FORMAT TIME TAKEN IN MINUTES AND SECONDS
-# GIVE TIME TAKEN TO SEARCH XMLS FOR WO
 label_date_range = tk.Label(root, text=f'{datetime_selector.start_datetime} to {datetime_selector.end_datetime}')
 searchbar = tk.Entry(root, width=30)
 searchbar.focus() # Makes searchbar active/focused by default
 btn_search = tk.Button(root, text='Search', command=search_and_filter)
-for widget in [searchbar, btn_search]:
-    widget.bind('<Return>', lambda x:search_and_filter())
+btn_cancel = tk.Button(root, text='Cancel', command=set_cancel_flag)
+searchbar.bind('<Return>', lambda x:search_and_filter())
 label_result = tk.Label(text='')
 btn_copy = tk.Button(root, text='Copy files', command=copy_xml_files, state='disabled')
-btn_copy.bind('<Return>', lambda x : btn_copy.invoke())
 progress_bar_det = Progressbar(root, orient='horizontal', length=100, mode='determinate')
 progress_bar_indet = Progressbar(root, orient='horizontal', length=100, mode='indeterminate')
+root.bind_class('Button','<Return>',invoke_button)
+root.bind('<Escape>', lambda x: set_cancel_flag())
 
 # Display elements
-btn_change_search_folder.grid(column=0, row=0, padx=5, pady=5)
+btn_change_search_folder.grid(column=0, row=0, padx=5, pady=5, sticky='ew')
 label_search_folder.grid(column=1, row=0, padx=5, pady=5, sticky='w', columnspan=2)
-btn_change_date_range.grid(column=0, row=1, padx=5, pady=5)
+btn_change_date_range.grid(column=0, row=1, padx=5, pady=5, sticky='ew')
 label_date_range.grid(column=1, row=1, padx=5, pady=5, sticky='w', columnspan=2)
 tk.Label(text='Enter works order:').grid(column=0, row=2, pady=[5,0], sticky='w')
 searchbar.grid(column=0, row=3, padx=5, pady=[0,5], sticky='we', columnspan=2)
-btn_search.grid(column=2, row=3, padx=5, pady=5)
+btn_search.grid(column=2, row=3, padx=5, pady=5, sticky='ew')
+btn_cancel.grid(column=2, row=3, padx=5, pady=5, sticky='ew')
+btn_cancel.grid_remove()
 label_result.grid(column=0, row=4, pady=5, sticky='w', columnspan=2)
 btn_copy.grid(column=2, row=4, padx=5, pady=5)
 root.columnconfigure(1, weight=1) # Make column 1 responsive
@@ -412,5 +451,4 @@ for progress_bar in [progress_bar_det, progress_bar_indet]:
 
 
 initialise_config_file()
-
 root.mainloop()
