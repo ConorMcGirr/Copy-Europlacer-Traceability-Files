@@ -6,7 +6,7 @@ from tkinter.filedialog import askdirectory
 from tkinter import messagebox
 from tkinter.ttk import Combobox, Progressbar
 
-VERSION = '20250623_0'
+VERSION = '20250807_0'
 SEARCH_FOLDER_CONFIG_KEY = 'search_folder'
 SEARCH_FOLDER_REGEX = r'^\s*search_folder\s*='
 search_folder_path = ''
