@@ -1,17 +1,17 @@
-import configparser, datetime, os, re, shutil, time
+import datetime, os, re, shutil, time
 import tkinter as tk
 import tkcalendar
+from confighandler import Config_Handler
 from tkinter.filedialog import askdirectory
 from tkinter import messagebox
 from tkinter.ttk import Combobox, Progressbar
 
-version = '20250623_0'
+VERSION = '20250623_0'
+SEARCH_FOLDER_CONFIG_KEY = 'search_folder'
+SEARCH_FOLDER_REGEX = r'^\s*search_folder\s*='
 search_folder_path = ''
 wo_to_search = '1234567'
 result_xml_paths = []
-config_file_name = 'copy_traceability_xml_files.config'
-search_folder_config_var = 'search_folder'
-search_folder_regex = r'^\s*search_folder\s*='
 cancel_search = False
 
 
@@ -112,8 +112,8 @@ class Datetime_Selector():
             update_date_range_label()
             start_datetime_string = datetime.datetime.strftime(self.start_datetime, self.datetime_format)
             end_datetime_string = datetime.datetime.strftime(self.end_datetime, self.datetime_format)
-            update_config_file('general', 'start_datetime', start_datetime_string)
-            update_config_file('general', 'end_datetime', end_datetime_string)
+            config_handler.update_config_file('general', 'start_datetime', start_datetime_string)
+            config_handler.update_config_file('general', 'end_datetime', end_datetime_string)
 
 
     def verify_datetimes(self, *args) -> bool:
@@ -135,88 +135,6 @@ def update_date_range_label():
     label_date_range.config(text=f'{start_datetime_string} to {end_datetime_string}')
 
 
-def get_config_defaults() -> dict:
-     ''' Returns a dict containing the defaults for the config file. '''
-     start_datetime_string = datetime.datetime.strftime(datetime.datetime(2020, 1, 1, 0, 0), datetime_selector.datetime_format)
-     end_datetime_string = datetime.datetime.strftime(datetime.datetime(2020, 1, 31, 23, 59), datetime_selector.datetime_format)
-     d = {'general' : {search_folder_config_var: search_folder_path,'start_datetime': start_datetime_string, 'end_datetime': end_datetime_string}}
-     return d
-
-
-def create_default_config_file():
-    ''' Writes a config file containing default values. '''
-    default_config_dict = get_config_defaults()
-    config = configparser.ConfigParser()
-    for item in default_config_dict:
-        config[item] = default_config_dict[item]
-    write_to_config_file(config)
-    print('Default config file created.')
-
-
-def write_to_config_file(configparser_object:configparser.ConfigParser):
-    '''Write a configparser object as a .config file to the current directory. '''
-    try:
-        with open(config_file_name, 'w') as config_file:
-            configparser_object.write(config_file)
-    except Exception as e:
-        print(e)
-        messagebox.showerror("Error", f'Error writing config file.\n\n{e}')
-
-
-def update_config_file(section:str, variable:str, value):
-    if not config_file_name in os.listdir():
-        print(f"Config file '{config_file_name}' not found in current directory. Creating default config file in the current directory.")
-        create_default_config_file()
-    config = configparser.ConfigParser()
-    config.read(config_file_name)
-    if section not in config.keys():
-        config[section] = {}
-    try:
-        config[section][variable] = value
-    except:
-        config[section][variable] = str(value)
-    write_config_file(config)
-
-
-def write_config_file(configObj):
-    '''Write a config file object as a .config file to the current directory.'''
-    try:
-        with open(config_file_name, 'w') as configFile:
-            configObj.write(configFile)
-    except Exception as e:
-        print(e)
-        messagebox.showerror("Error", f'Error writing config file.\n\n{e}')
-
-
-def initialise_config_file():
-    # Initialise local cofiguration file
-    if config_file_name in os.listdir():
-        default_config_dict = get_config_defaults()
-        config_object = configparser.ConfigParser()
-        config_object.read(config_file_name)
-        for section in default_config_dict:
-            # If section doesn't exist in config file, create it and populate it with variables with default values
-            if section not in config_object.keys(): 
-                for variable in default_config_dict[section]:
-                    value = default_config_dict[section][variable]
-                    update_config_file(section, variable, value)
-            else:
-                # If the section does exist, but it's missing any variables, create variables and populate with default values
-                for variable in default_config_dict[section]:
-                    if variable not in config_object[section].keys():
-                        value = default_config_dict[section][variable]
-                        update_config_file(section, variable, value)
-    else:
-        create_default_config_file()
-    config_object = configparser.ConfigParser()
-    config_object.read(config_file_name)
-    # Read values here and initialise variables
-    set_search_folder_path(config_object['general'][search_folder_config_var].strip('\'\"'))
-    datetime_selector.start_datetime = datetime.datetime.strptime(config_object['general']['start_datetime'], datetime_selector.datetime_format)
-    datetime_selector.end_datetime = datetime.datetime.strptime(config_object['general']['end_datetime'], datetime_selector.datetime_format)
-    update_date_range_label()
-
-
 def set_search_folder_path(new_search_folder_path:str, set_in_config:bool=False):
     ''' Sets the search folder path in the app to new_search_folder_path. 
     Also sets the value of the search folder variable in the config file to new_search_folder_path if set_in_config is set to True. '''
@@ -225,7 +143,7 @@ def set_search_folder_path(new_search_folder_path:str, set_in_config:bool=False)
     # options_menu.entryconfigure(1, label=f'Search folder: "{search_folder_path}"')
     label_search_folder.config(text=search_folder_path)
     if set_in_config:
-        update_config_file('general', search_folder_config_var, new_search_folder_path)
+        config_handler.update_config_file('general', SEARCH_FOLDER_CONFIG_KEY, new_search_folder_path)
 
 
 def change_search_folder():
@@ -400,6 +318,13 @@ def copy_xml_files():
     label_result.config(text = result_msg)
 
 
+def set_variables_from_config_file(config_object):
+    set_search_folder_path(config_object['general'][SEARCH_FOLDER_CONFIG_KEY].strip('\'\"'))
+    datetime_selector.start_datetime = datetime.datetime.strptime(config_object['general']['start_datetime'], datetime_selector.datetime_format)
+    datetime_selector.end_datetime = datetime.datetime.strptime(config_object['general']['end_datetime'], datetime_selector.datetime_format)
+    update_date_range_label()
+
+
 
 def set_cancel_flag():
     global cancel_search
@@ -409,6 +334,15 @@ def set_cancel_flag():
 def invoke_button(event):
     ''' Helper function to bind an event to a Tkinter widget's invoke method. '''
     event.widget.invoke()
+
+
+DATETIME_FORMAT = '%H:%M %d-%m-%Y'
+CONFIG_DEFAULTS = {'general' : 
+                   {SEARCH_FOLDER_CONFIG_KEY: search_folder_path,
+                    'start_datetime': datetime.datetime.strftime(datetime.datetime(2020, 1, 1, 0, 0), DATETIME_FORMAT), 
+                    'end_datetime': datetime.datetime.strftime(datetime.datetime(2020, 1, 31, 23, 59), DATETIME_FORMAT)}}
+CONFIG_FILE_NAME = 'copy_traceability_xml_files.config'
+config_handler = Config_Handler(CONFIG_DEFAULTS, CONFIG_FILE_NAME)
 
 
 # GUI
@@ -450,5 +384,5 @@ for progress_bar in [progress_bar_det, progress_bar_indet]:
     progress_bar.grid_remove()
 
 
-initialise_config_file()
+config_handler.initialise_config_file(set_variables_from_config_file)
 root.mainloop()
